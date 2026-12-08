@@ -59,10 +59,7 @@ chk(set(disk_rows) == set(DISKS), f'Price_List disk types {sorted(disk_rows)} vs
 for name, r in disk_rows.items():
     d = DISKS[name]
     chk((pl.cell(r, 3).value, pl.cell(r, 5).value, pl.cell(r, 6).value) == (d['payg'], d.get('monthly'), d.get('yearly')), f'disk price {name}')
-lic = [r for r in range(1, pl.max_row + 1) if str(pl.cell(r, 1).value).startswith('Windows Server 2025 Datacenter')]
-chk(len(lic) == 1, 'Windows license row missing')
-LIC_BRL, FX = (pl.cell(lic[0], 3).value, pl.cell(lic[0], 4).value) if lic else (None, None)
-if LIC_BRL is None: print('NOTE: Windows license price is blank in Price_List (license columns will show 0).')
+chk(not any(str(pl.cell(r, 1).value).startswith('Windows Server') for r in range(1, pl.max_row + 1)), 'Price_List must not price OS licenses')
 
 # ---- Summary inputs (defined names)
 names = {}
@@ -136,26 +133,22 @@ res = {'ON': check_sheet('VMs_ON', ON), 'OFF': check_sheet('VMs_OFF', OFF)}
 
 # ---- expected numbers (Excel shows these on open)
 d = DISKS.get(names.get('DiskType')) or DISKS[cfg['disk_type']]
-lic_pack = (LIC_BRL / FX) if (LIC_BRL and FX) else 0.0
-def lic(rows):
-    cores = sum(v['vcpu'] for v in rows if v['fam'] == 'Windows')
-    return cores, -(-cores // 8), -(-cores // 8) * lic_pack
 inc = names.get('IncludeOff') == 'Yes'
 for k, rows_ in (('ON', ON), ('OFF', OFF)):
-    gb, _, unp = res[k]; cores, packs, _ = lic(rows_)
-    print(f'{k}: {len(rows_)} VMs, {gb:,.0f} GB disk, Windows {cores} cores -> {packs} packs, unpriced VMs: {unp}')
+    gb, _, unp = res[k]
+    win = [v for v in rows_ if v['fam'] == 'Windows']
+    print(f'{k}: {len(rows_)} VMs, {gb:,.0f} GB disk, unpriced VMs: {unp}; OS licenses NOT priced: Windows {len(win)} VMs / '
+          f'{sum(v["vcpu"] for v in win)} vCPU / {sum(max(8, v["vcpu"]) for v in win)} cores to license (min 8 per VM); '
+          f'RHEL {sum(1 for v in rows_ if v["fam"] == "Red Hat")} VMs; SUSE {sum(1 for v in rows_ if v["fam"] == "SUSE")} VMs')
 print(f'Expected Summary values, USD per month (disk = {d["code"]}, IncludeOff = {names.get("IncludeOff")}, BillingMode = {names.get("BillingMode")}):')
 for m in SEL:
     dm = disk_month_price(d, MODES[m]['disk']) or 0
-    vals = {}
-    for k, rows_ in (('ON', ON), ('OFF', OFF)):
-        gb, comp, _ = res[k]
-        vals[k] = (comp[m], gb * dm, lic(rows_)[2])
-    c, dd, l = vals['ON']; c2, d2, l2 = vals['OFF']
-    scope = c + dd + l + ((c2 + d2 + l2) if inc else 0)
+    (gb, comp, _), (gb2, comp2, _) = res['ON'], res['OFF']
+    c, dd, c2, d2 = comp[m], gb * dm, comp2[m], gb2 * dm
+    scope = c + dd + ((c2 + d2) if inc else 0)
     term = MODES[m]['term']
-    print(f'  {MODES[m]["label"]:24} on: compute {c:>11,.2f} disk {dd:>10,.2f} license {l:>10,.2f} = {c + dd + l:>12,.2f} | '
-          f'off: {c2 + d2 + l2:>10,.2f} | in scope: {scope:>12,.2f}/month, {scope * 12:>13,.2f}/12 months'
+    print(f'  {MODES[m]["label"]:24} on: compute {c:>11,.2f} disk {dd:>10,.2f} = {c + dd:>12,.2f} | '
+          f'off: {c2 + d2:>10,.2f} | in scope: {scope:>12,.2f}/month, {scope * 12:>13,.2f}/12 months'
           + (f', {scope * term:>13,.2f} over {term} months' if term > 12 else ''))
 print(f'Excluded from the RVTools data: {dict(excluded)}')
 print('RESULT:', 'OK' if not err else f'{len(err)} problem(s)')

@@ -9,7 +9,7 @@ keep the reason in mind when a new customer's data doesn't fit the rule.
 3. Compute sizing and flavor choice
 4. Disks
 5. Billing modes
-6. Windows license
+6. OS licenses (counted, not priced)
 7. Workbook layout (what a reviewer expects to see)
 8. Huawei calculator data source
 9. Things that went wrong before
@@ -68,20 +68,21 @@ keep the reason in mind when a new customer's data doesn't fit the rule.
 - **RI can't be combined with yearly disks**, so in RI modes disks are priced **pay-per-use**. Monthly / yearly
   packages use the disk's monthly / yearly package price.
 - One Summary table per billing mode (sites, powered-on total, powered-off, total in scope), each repeating
-  Compute / Disk / Windows license / Total. The architect asked for this split explicitly; the comparison table at
+  Compute / Disk / Total. The architect asked for this split explicitly; the comparison table at
   the top is an extra, not a replacement.
 - Prices: Linux image = BYOL price for every family (checked on the calculator data). Some families publish RI only
   for the BYOL image, so both images are read and merged per flavor.
 
-## 6. Windows license
-- Model taken from a customer license quote: **Windows Server 2025 Datacenter, 8-core pack, 1-year term**,
-  price per pack per month in BRL (the reference quote: R$ 1,240.25). Packs = total Windows cores ÷ 8, rounded up.
-- Converted to USD with the Huawei calculator's USD→BRL rate (stored in `meta.json`).
-- The license is split between sites by Windows cores so the site rows add up to the pack total.
-- It appears only as a column in the Summary cost tables (not as its own table, and not in the per-VM Total).
-- Caveat to tell the user: Microsoft usually requires at least 8 cores per VM, which raises the pack count
-  when many VMs are small. The reference price is a placeholder unless the user confirms it for the new customer.
-- If a customer has SQL Server, that is a separate per-core license (not visible in RVTools); ask.
+## 6. OS licenses — counted, not priced
+- The architect decided to **leave license prices out of the skill**: license prices depend on the customer's
+  agreements (BYOL, CSP, license-included images) and a reused price from another customer was misleading. The
+  first quotes priced Windows Server Datacenter 8-core packs; that was removed.
+- Instead, the Summary has a table **"OS licenses to be considered"**, and the report and ADR say it: Windows Server
+  VMs, their vCPU, and the **cores to license with the usual minimum of 8 cores per VM** (Microsoft per-core rule;
+  the customer's licensing partner confirms), for powered-on and powered-off VMs. RHEL / SUSE are counted as VMs
+  (per-VM subscriptions).
+- Prices are for Linux/BYOL images, so no OS cost is hidden in the compute price.
+- SQL Server, Oracle DB and other software are not visible in RVTools; ask.
 
 ## 7. Workbook layout
 - Look: white background, Huawei red (C7000B) title band and section rules, dark headers, light banding per VM,
@@ -89,13 +90,13 @@ keep the reason in mind when a new customer's data doesn't fit the rule.
   Red fill on a flavor = outside the base family; red Notes = ATTENTION; red OS flag = EOL.
 - `Summary`: title, KPI cards (VMs, vCPU, RAM, disk, total per month in the selected mode), inputs as **named
   cells** (DiskType, BillingMode, IncludeOff with drop-downs), assumptions, cost comparison by billing mode + bar
-  chart, inventory by site, one cost table per billing mode, VMs outside the base family (accepted plan), VMs by OS
-  family, how to read.
+  chart, inventory by site, one cost table per billing mode, VMs outside the base family (accepted plan), OS licenses
+  to be considered, VMs by OS family, how to read.
 - `VMs_ON` / `VMs_OFF`: a group header row (VM / Huawei compute / Disks / Total) over the column headers. Columns:
   VM data, Target Flavor + flavor size, compute per chosen mode, disk lines with type and cost per chosen mode,
   Total (selected mode), Notes; hidden VM UUID and site helper (for SUMIFS on disk lines).
 - `Price_List`: base-family flavors (mapped flavors at the end, red fill) with every billing mode, EVS disk types of
-  the region, Windows license, and the VM sizes in scope with the flavor each one got.
+  the region, and the VM sizes in scope with the flavor each one got.
 - Hidden `_config` sheet: the answers the workbook was built with (read by verify_quote.py).
 - Prices in the VM sheets are INDEX/MATCH formulas on Price_List (the architect also does PROCV/VLOOKUP by hand),
   so editing a flavor or a price reprices everything.
@@ -107,7 +108,7 @@ keep the reason in mind when a new customer's data doesn't fit the rule.
   - `portal-intl.huaweicloud.com/api/cbc/global/rest/cbc/csbpaymentservice/v1/exchange-rate?currency=BRL`
 - LA-São Paulo1 = `sa-brazil-1`. Amounts are USD. RI records carry `RITime` (`nodeData.1_3` = 1 year),
   `perPrice` = monthly, `perEffectivePrice` = hourly.
-- Linux image price = BYOL price; Windows OS cost is handled by the separate license.
+- Linux image price = BYOL price; OS licenses are counted, not priced (§6).
 - RI records carry `RITime` `nodeData.1_3` (1 year) / `nodeData.3_3` (3 years); `perPrice` = monthly. Region ids and
   console names are in `REGIONS` (rvtools_common.py); `fetch_prices.py` stops if the calculator returns another region.
 

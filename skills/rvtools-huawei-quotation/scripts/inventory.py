@@ -30,6 +30,7 @@ facts = dict(
     on_by_site={s: tot([v for v in ON if v['site'] == s]) for s in sorted({v['site'] for v in ON})},
     windows_vms_on=sum(1 for v in ON if v['fam'] == 'Windows'), windows_cores_on=sum(v['vcpu'] for v in ON if v['fam'] == 'Windows'),
     windows_vms_off=sum(1 for v in OFF if v['fam'] == 'Windows'),
+    windows_cores_min8_on=sum(max(8, v['vcpu']) for v in ON if v['fam'] == 'Windows'),
     os_families=C.Counter(v['fam'] for v in vms).most_common(),
     eol=C.Counter(v['os'] for v in vms if v['flag'] == 'EOL').most_common(),
     environments_on=C.Counter(v['env'] for v in ON).most_common(),
@@ -44,7 +45,8 @@ print(f"Sites: {', '.join(facts['sites'])}")
 print(f"Powered on : {facts['on']['vms']} VMs, {facts['on']['vcpu']} vCPU, {facts['on']['ram_gib']} GiB RAM, {facts['on']['disk_tib']} TiB disk")
 print(f"Powered off: {facts['off']['vms']} VMs, {facts['off']['vcpu']} vCPU, {facts['off']['ram_gib']} GiB RAM, {facts['off']['disk_tib']} TiB disk")
 print(f"Excluded   : {facts['excluded'] or 'none'}")
-print(f"Windows    : {facts['windows_vms_on']} VMs on ({facts['windows_cores_on']} cores), {facts['windows_vms_off']} off")
+print(f"Windows    : {facts['windows_vms_on']} VMs on ({facts['windows_cores_on']} vCPU, {facts['windows_cores_min8_on']} cores to license "
+      f"with min 8 per VM), {facts['windows_vms_off']} off - licenses are not priced, only counted")
 print(f"OS families: {facts['os_families']}")
 print(f"EOL OS     : {facts['eol'] or 'none'}")
 print(f"Environment: {facts['environments_on']}")

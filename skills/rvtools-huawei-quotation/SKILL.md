@@ -16,7 +16,7 @@ Everything the user sees in the deliverables (workbook, ADR, plan tables) is in 
 their language.
 
 Read `references/decisions.md` once before starting: it explains *why* each rule exists (powered-off VMs on their
-own sheet, RI with pay-per-use disks, Windows license model, disk rules, …), which you need when a new customer's
+own sheet, RI with pay-per-use disks, OS licenses counted but not priced, disk rules, …), which you need when a new customer's
 data doesn't fit a rule.
 
 Scripts live in `scripts/` next to this file (call it `SK`). They need Python 3; `build_quote.py` and
@@ -41,14 +41,14 @@ Tell the user, briefly, what you found: sites, VMs powered on / off, excluded te
 (Windows share, EOL versions), largest VMs, VMs with a lot of RAM per vCPU.
 
 ### 2. Questions, round 1 — region and billing
-Ask in one AskUserQuestion call (skip any question the user already answered in their request):
+Ask in one AskUserQuestion call (skip any question the user already answered in their request). OS licenses are
+**not** asked or priced: the quote counts them for the customer to consider (decisions.md §6).
 
 | Question | Options (recommended first) |
 |---|---|
 | **Region** | LA-Sao Paulo1 `sa-brazil-1` (Recommended) · LA-Santiago `la-south-2` · LA-Mexico City2 `la-north-2` · Other (LA-Mexico City1 `na-mexico-1`, LA-Lima1 `sa-peru-1`, LA-Buenos Aires1 `sa-argentina-1`, … see `REGIONS` in `rvtools_common.py`) |
 | **Billing modes** (multiSelect) | Pay-per-use · Monthly package · 1-year RI (No Upfront) · 3-year RI (No Upfront). Say in the question that "Yearly package" can be added via Other. |
 | **Powered-off VMs** | Keep on VMs_OFF only, out of the totals (Recommended) · Count them in the totals |
-| **Windows license** (only if there are Windows VMs) | Reuse R$ 1,240.25 per 8-core pack/month (from a previous partner license quote) · Customer brings licenses (no cost) · Other price |
 
 If several RVTools files have anonymized or identical Datacenter values, also ask for site labels (`FILE::LABEL`).
 
@@ -111,7 +111,7 @@ If `fit_plan.py` says no plan is needed, say so and go on.
 python3 $SK/build_quote.py --rvtools "<file1.xlsx>[::SITE]" ... --customer "<Customer>" --project "<Project>" --out-dir "<customer_dir>" \
   --prices-dir "<prices>" --family <FAMILY> --modes <modes> --disk-type "<Disk type>" \
   --plan-json "<customer_dir>/fit_plan.json" --plan-key <A|B|C|X> \
-  [--map "VCPUxRAM=flavor" ...] --win-license-brl 1240.25 --win-license-source "partner license quote" --include-off No
+  [--map "VCPUxRAM=flavor" ...] --include-off No
 ```
 `--map` overrides single specs on top of the plan (e.g. the user wants one VM spec on a specific flavor). The
 build stops if a spec has no fit and no plan entry — that is on purpose; go back to step 6 (`--allow-unpriced`
@@ -141,7 +141,9 @@ apply. Keep it short and factual; customer-specific risks go in Consequences.
 Tell the user, concisely: files written and where; the choices applied (region, type, family, disk, modes, plan);
 VM / vCPU / RAM / disk totals (on and off); excluded VMs and why; VMs outside the base family and ATTENTION cases;
 the expected totals per billing mode from verify (computed independently; Excel shows them on open); open items
-(license price confirmation, EOL OSes, unclassified environments, disk tier unknown). Don't claim more than was
+(OS licenses not priced: say how many Windows VMs and how many cores to license — vCPU and with the 8-cores-per-VM
+minimum — plus RHEL/SUSE VMs, from the "OS licenses to be considered" table / verify output; EOL OSes; unclassified
+environments; disk tier unknown). Don't claim more than was
 checked.
 
 ## Adapting

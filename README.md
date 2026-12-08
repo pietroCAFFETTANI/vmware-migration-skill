@@ -15,7 +15,7 @@ minutes instead of days.
 
 1. **Asks first.** Customer and project name, region, billing modes (multiple choice), instance type
    (General Computing, General Computing-plus, General computing-basic, Memory-optimized…), base flavor family
-   (X1, S7n, C7n, aC8…), disk type, powered-off VMs and Windows license. Each family option comes with numbers
+   (X1, S7n, C7n, aC8…), disk type and powered-off VMs. Each family option comes with numbers
    from the inventory: how many VMs fit, how many would be oversized 2x or more, and the monthly compute cost.
 2. **Reads the RVTools file(s)**: tabs `vCPU`, `vMemory` and `vDisk`, joined on `VM UUID`, plus `vInfo` for site
    and network names. Several files (one per vCenter or site) can go into one quote.
@@ -35,8 +35,8 @@ minutes instead of days.
      default; only the types sold in the region are offered).
 5. **Prices the billing modes chosen**, all per month, plus 12-month and commitment totals. With RI, disks are
    priced pay-per-use, because RI can't be combined with yearly disks.
-6. **Windows license**: Windows Server Datacenter 8-core packs (total Windows cores ÷ 8, rounded up), at a price
-   you provide in BRL, converted to USD.
+6. **OS licenses are counted, not priced**: a Summary table lists the Windows Server VMs, their vCPU and the cores
+   to license (with the usual minimum of 8 cores per VM), plus RHEL / SUSE VMs, for the customer to consider.
 7. **Powered-off VMs** are priced on their **own sheet**; a Yes/No input decides whether they count in the totals.
 8. **Excludes** templates and vCLS agent VMs. vCLS VMs belong to vSphere itself and aren't workloads.
 9. **Verifies** the workbook independently against the RVTools data and the price snapshot: every VM, disk line,
@@ -47,7 +47,7 @@ minutes instead of days.
 
 | File | Content |
 |---|---|
-| `<Customer>_<Project>_VMware_Quotation.xlsx` | **Summary:** KPI cards, inputs (disk type, billing mode, include powered-off) as named drop-down cells, assumptions, cost comparison by billing mode with chart, inventory by site, one cost table per billing mode (compute · disk · Windows license · total; powered-on / powered-off / total in scope), VMs outside the base family, VMs by OS family. **VMs_ON / VMs_OFF:** one line per disk, grouped headers, VM, environment, OS (EOL / licensed flags), vCPU, RAM, target flavor, prices per billing mode, a total per VM and notes. **Price_List:** Huawei list prices; every price in the VM sheets is a formula on this tab. Styled in white with Huawei-red details. |
+| `<Customer>_<Project>_VMware_Quotation.xlsx` | **Summary:** KPI cards, inputs (disk type, billing mode, include powered-off) as named drop-down cells, assumptions, cost comparison by billing mode with chart, inventory by site, one cost table per billing mode (compute · disk · total; powered-on / powered-off / total in scope), VMs outside the base family, OS licenses to be considered, VMs by OS family. **VMs_ON / VMs_OFF:** one line per disk, grouped headers, VM, environment, OS (EOL / licensed flags), vCPU, RAM, target flavor, prices per billing mode, a total per VM and notes. **Price_List:** Huawei list prices; every price in the VM sheets is a formula on this tab. Styled in white with Huawei-red details. |
 | `fit_plan.json` | The action plans proposed for VMs outside the base family (the build reads the accepted one) |
 | `quote_facts.json` | Numbers used to write the ADR |
 | `ADR-001-<Customer>-<Project>-cloud-migration-quotation.md` | Context, decisions, indicative totals, risks, out of scope |
@@ -102,8 +102,7 @@ python3 $SK/fit_plan.py --prices-dir out/prices --rvtools "dc1.xlsx::DC1" --rvto
 python3 $SK/build_quote.py --rvtools "dc1.xlsx::DC1" --rvtools "dc2.xlsx::DC2" \
     --customer "Acme" --project "DC Exit" --out-dir out --prices-dir out/prices \
     --family X1 --modes ri1,payg --disk-type "General Purpose SSD V2" \
-    --plan-json out/fit_plan.json --plan-key A \
-    --win-license-brl <BRL per 8-core pack per month> --include-off No
+    --plan-json out/fit_plan.json --plan-key A --include-off No
 python3 $SK/verify_quote.py --workbook out/Acme_DC_Exit_VMware_Quotation.xlsx \
     --rvtools "dc1.xlsx::DC1" --rvtools "dc2.xlsx::DC2" --prices-dir out/prices
 ```
@@ -135,8 +134,8 @@ skills/rvtools-huawei-quotation/
   so those aren't quoted.
 - **RVTools can't see installed software.** SQL Server, Oracle DB and other licenses must be asked of the
   customer.
-- **Windows license model:** packs counted on total cores. Microsoft usually requires at least 8 cores per VM,
-  which can raise the count. Confirm the price source.
+- **OS licenses are not priced.** The workbook counts the Windows cores to license (minimum 8 per VM, the usual
+  Microsoft rule) and the RHEL / SUSE VMs; the customer or licensing partner prices them.
 - **Out of scope:** network, security, backup, DR and migration services.
 - **Environment tags** (PRD/HLG/DEV/DMZ) are inferred from network names and may be "Unclassified".
 - **Not affiliated with Huawei.** The price endpoints are the public calculator's and can change without notice.

@@ -4,7 +4,6 @@ Usage:
   python build_quote.py --rvtools FILE[::SITE] [--rvtools FILE2[::SITE2]] --customer NAME [--project NAME] --out-dir DIR --prices-dir DIR
                         --family X1 --modes payg,monthly,ri1 [--disk-type "General Purpose SSD V2"]
                         [--plan-json fit_plan.json --plan-key A] [--map "24x48=c7n.6xlarge.2" ...] [--plan-label TEXT]
-                        [--win-license-brl 1240.25] [--win-license-source TEXT] [--fx-rate 5.22]
                         [--include-off No|Yes] [--total-mode ri1] [--allow-unpriced]
 
 Every VM gets the cheapest flavor of the base family (--family) with vCPU >= and RAM >= the VM, ranked by the
@@ -40,10 +39,6 @@ ap.add_argument('--map', action='append', default=[], help='accepted plan: VCPUx
 ap.add_argument('--plan-label', default='', help='name of the accepted plan, shown in Notes and Summary')
 ap.add_argument('--plan-json', help='plans file written by fit_plan.py --json')
 ap.add_argument('--plan-key', help='accepted plan in --plan-json (A, B, C); --map entries override it')
-ap.add_argument('--win-license-brl', type=float, default=None,
-                help='Windows Server Datacenter 8-core pack price in BRL per month (blank = fill in Price_List later)')
-ap.add_argument('--win-license-source', default='customer/partner license quote')
-ap.add_argument('--fx-rate', type=float, default=None, help='BRL per USD (default: Huawei calculator rate from meta.json)')
 ap.add_argument('--include-off', default='No', choices=['No', 'Yes'], help='default of the "include powered-off" switch')
 ap.add_argument('--total-mode', default=None, help='billing mode shown by default in the VM Total column / KPI')
 ap.add_argument('--allow-unpriced', action='store_true', help='leave specs with no fit and no --map unpriced instead of stopping')
@@ -62,7 +57,7 @@ os.makedirs(OUT_DIR, exist_ok=True)
 PROJECT = A.project.strip()
 SLUG = '_'.join(re.sub(r'[^A-Za-z0-9-]+', '_', x).strip('_') for x in (CUSTOMER, PROJECT) if x)
 OUT = os.path.join(OUT_DIR, f'{SLUG}_VMware_Quotation.xlsx')
-WIN_LIC = 'Windows Server 2025 Datacenter - 8 Core License Pack (1-year term)'
+LIC_OS = ['Windows', 'Red Hat', 'SUSE']   # OS families with a license cost: counted, never priced (decisions.md §6)
 
 sources = [(s.split('::')[0], s.split('::')[1] if '::' in s else None) for s in A.rvtools]
 vms, excluded = load_inventory(sources)
@@ -72,7 +67,6 @@ SITES = sorted({v['site'] for v in ON}) or ['Site']
 
 ecs, evs, meta = load_prices(A.prices_dir)
 REGION = meta['region']; REGION_NAME = meta.get('region_name') or REGIONS.get(REGION, REGION)
-FX = A.fx_rate or meta['fx_rate']
 cat = parse_catalog(ecs)
 base = family(cat, A.family)
 if not base: raise SystemExit(f'--family {A.family}: not sold in {REGION}. Run options.py to see the families of the region.')
@@ -231,21 +225,6 @@ for name, d in DISKS.items():
     r += 1
 ps.cell(r, 1, 'With RI compute, disks are billed pay-per-use (column D): RI cannot be combined with yearly disks.').font = NOTE
 
-r += 3
-section(ps, r, 'OS licenses', 12)
-header(ps, r + 1, 1, ['License', 'Unit', 'Price (BRL/month)', 'Exchange rate (BRL per USD)', 'Price (USD/month)', 'Notes'], height=44)
-ps.merge_cells(start_row=r + 1, start_column=6, end_row=r + 1, end_column=12)
-r += 2
-pcell(r, 1, WIN_LIC); ps.cell(r, 1).alignment = Alignment(wrap_text=True, vertical='center'); ps.row_dimensions[r].height = 40
-pcell(r, 2, '8-core pack')
-c = pcell(r, 3, A.win_license_brl, '"R$ "#,##0.00', BLUE)
-if A.win_license_brl is None: c.fill = INPUT_FILL
-pcell(r, 4, FX, '0.0000', BLUE); pcell(r, 5, f'=IFERROR(C{r}/D{r},"")', P2)
-pcell(r, 6, f'Per 8-core pack per month (1-year term), source: {A.win_license_source}. '
-            f'Rate: Huawei Cloud calculator USD->BRL, effective {meta.get("fx_effective")}.')
-ps.merge_cells(start_row=r, start_column=6, end_row=r, end_column=12)
-ps.cell(r, 6).alignment = Alignment(wrap_text=True, vertical='center')
-
 cs = 14
 ps.cell(4, cs, 'VM sizes in scope').font = font(12, True, RED)
 header(ps, 5, cs, ['vCPU', 'RAM (GiB)', 'VMs ON', 'VMs OFF', 'Flavor'], [8, 10, 9, 9, 22], height=42)
@@ -290,7 +269,7 @@ COMMENTS = {
                      'from the accepted plan (see Notes). Written as a value: overwrite it to change the target; prices follow.',
     'Disk Type': 'Linked to the default disk type (Summary input). Overwrite per disk if needed; must match a disk type in Price_List.',
     tail[0]: 'Compute + all disks of the VM, per month, in the billing mode chosen in Summary (BillingMode). '
-             'Windows license not included (see Summary).',
+             'OS licenses (Windows, RHEL, SUSE) not included: see Summary, OS licenses to be considered.',
     'Site (helper)': 'Helper: site repeated on every disk line so Summary can total disk costs.'}
 for m in SEL:
     if MODES[m]['disk'] == 'payg' and m.startswith('ri'):
@@ -361,8 +340,8 @@ def write_vm_sheet(name, rows):
     return ws
 
 
-write_vm_sheet('VMs_ON', ON)
-write_vm_sheet('VMs_OFF', OFF)
+ON_LAST = max(write_vm_sheet('VMs_ON', ON).max_row, 3)
+OFF_LAST = max(write_vm_sheet('VMs_OFF', OFF).max_row, 3)
 wb.move_sheet('Price_List', offset=2)     # Summary, VMs_ON, VMs_OFF, Price_List
 
 # ------------------------------------------------------------------ Summary
@@ -382,9 +361,6 @@ ws['A2'].font, ws['A2'].alignment = font(9, italic=True, color=GREY), Alignment(
 
 colref = lambda sheet, c_: f'{sheet}!${c_}:${c_}'
 cnt = lambda sheet: f'COUNTIF({colref(sheet, L(COL["# Disks"]))},">=0")'
-WIN = lambda sheet: f'SUMIFS({colref(sheet, "H")},{colref(sheet, "F")},"Windows")'
-LIC_PRICE = f'INDEX(Price_List!$E:$E,MATCH("{WIN_LIC}",Price_List!$A:$A,0))'
-LIC = lambda sheet: f'IFERROR(ROUNDUP({WIN(sheet)}/8,0)*{LIC_PRICE},0)'
 INC = 'IncludeOff'
 in_scope = lambda expr_on, expr_off: f'{expr_on}+IF({INC}="Yes",{expr_off},0)'
 
@@ -394,7 +370,7 @@ kpis = [('POWERED-ON VMS', f'={cnt("VMs_ON")}', '#,##0', f'+ {len(OFF)} powered 
         ('VCPU', f'=SUM(VMs_ON!$H:$H)', '#,##0', 'powered-on'),
         ('RAM (GIB)', f'=SUM(VMs_ON!$I:$I)', '#,##0', 'powered-on'),
         ('DISK (TIB)', f'=SUM(VMs_ON!${L(COL["Total Disk (GiB)"])}:${L(COL["Total Disk (GiB)"])})/1024', '#,##0.0', 'allocated, powered-on'),
-        ('TOTAL PER MONTH (USD)', None, MONEY0, 'in scope, mode = BillingMode')]
+        ('TOTAL PER MONTH (USD)', None, MONEY0, 'in scope, excl. OS licenses')]
 for j, (lab, val, nf, sub) in enumerate(kpis):
     col = 1 + j
     c1 = ws.cell(4, col, lab); c1.font = font(8, True, GREY)
@@ -437,6 +413,7 @@ assume = [('Source', ', '.join(os.path.basename(p) for p, _ in sources) + ' (tab
                     + (f' Excluded: {excl_txt}.' if excl_txt else '')),
           ('Billing modes quoted', ', '.join(MODE_LABELS) + '. All figures per month; RI = No Upfront.'),
           ('Disks', 'Capacity price only. With RI compute, disks are billed pay-per-use (RI cannot be combined with yearly disks).'),
+          ('OS licenses', 'Not included (Windows Server, RHEL, SUSE). Counted for the customer to consider: see "OS licenses to be considered".'),
           ('Currency', 'USD, Huawei Cloud list prices (Price_List), no discounts')]
 for i, (k, v) in enumerate(assume, start=14):
     ws.cell(i, 1, k).font = BOLD
@@ -446,7 +423,7 @@ r = 14 + len(assume) + 1
 
 # Cost comparison (in scope) + chart
 section(ws, r, 'Cost comparison by billing mode - total in scope (USD)')
-header(ws, r + 1, 1, ['Billing mode', 'Compute / month', 'Disk / month', 'Windows license / month', 'Total / month',
+header(ws, r + 1, 1, ['Billing mode', 'Compute / month', 'Disk / month', 'Total / month',
                       'Total / 12 months', 'Commitment (months)', 'Commitment total'], height=32)
 r += 2; cmp_first = r
 for m in SEL:
@@ -454,25 +431,24 @@ for m in SEL:
     ws.cell(r, 1, MODES[m]['label'])
     ws.cell(r, 2, '=' + in_scope(f'SUM(VMs_ON!${cc}:${cc})', f'SUM(VMs_OFF!${cc}:${cc})'))
     ws.cell(r, 3, '=' + in_scope(f'SUM(VMs_ON!${dc}:${dc})', f'SUM(VMs_OFF!${dc}:${dc})'))
-    ws.cell(r, 4, '=' + in_scope(LIC('VMs_ON'), LIC('VMs_OFF')))
-    ws.cell(r, 5, f'=B{r}+C{r}+D{r}')
-    ws.cell(r, 6, f'=E{r}*12')
-    ws.cell(r, 7, term if term else 'none')
-    ws.cell(r, 8, f'=E{r}*G{r}' if term else '-')
-    for j in range(1, 9):
-        c = ws.cell(r, j); c.border, c.font = BOX, BOLD if j in (1, 5) else BODY
-        c.number_format = MONEY0 if j in (2, 3, 4, 5, 6, 8) else 'General'
-        c.alignment = CENTER if j == 7 else (LEFT if j == 1 else Alignment(horizontal='right'))
-    ws.cell(r, 5).fill = TOTAL_FILL
+    ws.cell(r, 4, f'=B{r}+C{r}')
+    ws.cell(r, 5, f'=D{r}*12')
+    ws.cell(r, 6, term if term else 'none')
+    ws.cell(r, 7, f'=D{r}*F{r}' if term else '-')
+    for j in range(1, 8):
+        c = ws.cell(r, j); c.border, c.font = BOX, BOLD if j in (1, 4) else BODY
+        c.number_format = MONEY0 if j in (2, 3, 4, 5, 7) else 'General'
+        c.alignment = CENTER if j == 6 else (LEFT if j == 1 else Alignment(horizontal='right'))
+    ws.cell(r, 4).fill = TOTAL_FILL
     r += 1
 cmp_last = r - 1
-KPI_TOTAL.value = f'=IFERROR(INDEX($E${cmp_first}:$E${cmp_last},MATCH(BillingMode,$A${cmp_first}:$A${cmp_last},0)),0)'
+KPI_TOTAL.value = f'=IFERROR(INDEX($D${cmp_first}:$D${cmp_last},MATCH(BillingMode,$A${cmp_first}:$A${cmp_last},0)),0)'
 ws.cell(r, 1, 'Commitment total = Total / month x contract months. Pay-per-use has no commitment. '
-              'Windows license priced per month on a 1-year term in every mode.').font = NOTE
+              'OS licenses are not included (see "OS licenses to be considered").').font = NOTE
 if nm > 1:
     ch = BarChart(); ch.type = 'bar'; ch.style = 10
     ch.title = 'Total per month (USD), in scope'; ch.y_axis.title = None; ch.x_axis.title = None
-    ch.add_data(Reference(ws, min_col=5, min_row=cmp_first - 1, max_row=cmp_last), titles_from_data=True)
+    ch.add_data(Reference(ws, min_col=4, min_row=cmp_first - 1, max_row=cmp_last), titles_from_data=True)
     ch.set_categories(Reference(ws, min_col=1, min_row=cmp_first, max_row=cmp_last))
     ch.legend = None; ch.height = 3 + 1.2 * nm; ch.width = 13
     ch.series[0].graphicalProperties.solidFill = RED; ch.series[0].graphicalProperties.line.solidFill = RED
@@ -528,17 +504,37 @@ r = block(r - 1, '', ['VMs', 'vCPU', 'RAM (GiB)', 'Disk (TiB)', '# Disks'],
 section(ws, r, 'Costs by billing mode and site (USD per month)'); r += 2
 HL = L(C_HELP)
 on_site = lambda c_: (lambda site, r: f'=SUMIFS({colref("VMs_ON", c_)},{colref("VMs_ON", HL)},"{site}")')
-lic_site = (lambda site, r: f'=IFERROR({LIC("VMs_ON")}*SUMIFS({colref("VMs_ON", "H")},{colref("VMs_ON", "A")},"{site}",'
-                            f'{colref("VMs_ON", "F")},"Windows")/{WIN("VMs_ON")},0)')
-tot_bcd = lambda *a: f'=B{a[-1]}+C{a[-1]}+D{a[-1]}'
+tot_bc = lambda *a: f'=B{a[-1]}+C{a[-1]}'
 for m in SEL:
     cc, dc = L(C_COMP[m]), L(C_DCOST[m])
     dl = 'Disk (pay-per-use)' if m.startswith('ri') else 'Disk'
-    r = block(r, MODES[m]['label'], ['Compute', dl, 'Windows license', 'Total'],
-              [on_site(cc), on_site(dc), lic_site, tot_bcd],
-              [lambda rr, cc=cc: f'=SUM(VMs_OFF!${cc}:${cc})', lambda rr, dc=dc: f'=SUM(VMs_OFF!${dc}:${dc})',
-               lambda rr: f'={LIC("VMs_OFF")}', tot_bcd], MONEY0)
-ws.cell(r - 2, 1, 'Windows packs are counted separately for powered-on and powered-off VMs and split between sites by Windows cores.').font = NOTE
+    r = block(r, MODES[m]['label'], ['Compute', dl, 'Total'],
+              [on_site(cc), on_site(dc), tot_bc],
+              [lambda rr, cc=cc: f'=SUM(VMs_OFF!${cc}:${cc})', lambda rr, dc=dc: f'=SUM(VMs_OFF!${dc}:${dc})', tot_bc], MONEY0)
+
+# OS licenses: counted, not priced
+section(ws, r, 'OS licenses to be considered (NOT included in the prices above)')
+header(ws, r + 1, 1, ['OS', 'VMs on', 'vCPU on', 'Cores to license on (min 8 per VM)', 'VMs off', 'vCPU off',
+                      'Cores to license off (min 8 per VM)'], height=44)
+r += 2
+for fam in LIC_OS:
+    if not any(v['fam'] == fam for v in vms): continue
+    vals = [fam + (' Server' if fam == 'Windows' else '')]
+    for sheet, last_row in (('VMs_ON', ON_LAST), ('VMs_OFF', OFF_LAST)):
+        F_, H_ = f'{sheet}!$F$3:$F${last_row}', f'{sheet}!$H$3:$H${last_row}'
+        vals += [f'=COUNTIFS({colref(sheet, "F")},"{fam}")', f'=SUMIFS({colref(sheet, "H")},{colref(sheet, "F")},"{fam}")',
+                 f'=SUMPRODUCT(({F_}="{fam}")*(({H_}<8)*8+({H_}>=8)*{H_}))' if fam == 'Windows' else 'per VM']
+    for j, val in enumerate(vals, start=1):
+        c = ws.cell(r, j, val); c.border, c.font = BOX, BOLD if j in (1, 4) else BODY
+        c.alignment = LEFT if j == 1 else CENTER; c.number_format = '#,##0'
+    ws.cell(r, 4).fill = TOTAL_FILL
+    r += 1
+for i, t in enumerate([
+        'Windows Server is licensed per core: every vCPU, with a minimum of 8 cores per VM (usual Microsoft rule; confirm with the '
+        'licensing partner). Decide with the customer: bring own licenses (BYOL) or license-included images.',
+        'RHEL / SUSE are subscribed per VM. SQL Server, Oracle and other software are not visible in RVTools: ask the customer.']):
+    ws.cell(r + i, 1, t).font = NOTE
+r += 4
 
 if MAP:
     section(ws, r, 'VMs outside the base family (accepted plan' + (f': {A.plan_label})' if A.plan_label else ')'))
@@ -582,7 +578,7 @@ for i, t in enumerate([
         'Notes in red start with ATTENTION: the flavor is 2x or more the VM in vCPU or RAM; review with the customer.',
         'Prices are INDEX/MATCH lookups on Price_List: editing a flavor or a price reprices everything. 1-year / 3-year RI = No Upfront.',
         'Disks: capacity price only (no IOPS/throughput data in RVTools), allocated size. With RI, disks are billed pay-per-use.',
-        'Windows license: Datacenter 8-core packs = Windows cores / 8, rounded up; not in the VM Total column.',
+        'OS licenses (Windows, RHEL, SUSE) are not priced: the table "OS licenses to be considered" gives the VMs and cores to license.',
         'OS Flag: EOL = end of life - Licensed = OS license cost (Windows, RHEL, SUSE) - OK = free distro. '
         'Environment is inferred from network names; "Unclassified" needs customer confirmation.'], start=1):
     c = ws.cell(r + i, 1, f'{i}. {t}'); c.font = BODY
@@ -626,7 +622,11 @@ facts = dict(customer=CUSTOMER, project=PROJECT, workbook=OUT, sources=[p for p,
              env_on=C.Counter(v['env'] for v in ON).most_common(), tools_os_missing=sum(1 for v in vms if not v['tools_os']),
              windows_cores_on=sum(v['vcpu'] for v in ON if v['fam'] == 'Windows'),
              windows_cores_off=sum(v['vcpu'] for v in OFF if v['fam'] == 'Windows'),
-             prices=meta, fx_rate=FX, win_license_brl=A.win_license_brl, include_off=A.include_off)
+             windows_cores_min8_on=sum(max(8, v['vcpu']) for v in ON if v['fam'] == 'Windows'),
+             windows_cores_min8_off=sum(max(8, v['vcpu']) for v in OFF if v['fam'] == 'Windows'),
+             licensed_os={f: dict(vms_on=sum(1 for v in ON if v['fam'] == f), vcpu_on=sum(v['vcpu'] for v in ON if v['fam'] == f),
+                                  vms_off=sum(1 for v in OFF if v['fam'] == f)) for f in LIC_OS},
+             prices=meta, include_off=A.include_off)
 json.dump(facts, open(os.path.join(OUT_DIR, 'quote_facts.json'), 'w'), indent=1, default=str)
 print(json.dumps({k: facts[k] for k in ('on', 'off', 'excluded', 'sites', 'family', 'modes', 'disk_type', 'unpriced_vms')}, default=str))
 print(f'mapped specs: {len(mapped_specs)}, ATTENTION VMs: {len(att)}')
