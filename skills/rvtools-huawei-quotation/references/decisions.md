@@ -1,6 +1,6 @@
 # Why the quotation works the way it does
 
-These rules came from building the first real customer quotes with a pre-sales architect. Each has a reason;
+These rules came from building the first customer quotes with the pre-sales architect. Each has a reason;
 keep the reason in mind when a new customer's data doesn't fit the rule.
 
 ## Contents
@@ -26,7 +26,7 @@ keep the reason in mind when a new customer's data doesn't fit the rule.
 ## 2. Scope
 - Powered-on VMs are the base quote (`VMs_ON`).
 - Powered-off VMs are priced too, but on their own sheet (`VMs_OFF`). Whether they count is a **customer
-  decision** (one customer excluded them, others may want them), so the Summary has a Yes/No switch (B12)
+  decision** (the first customer excluded them; others may want them), so the Summary has a Yes/No input (IncludeOff)
   instead of a hard-coded choice.
 - Never quoted: **templates** (`Template` = True) and **vCLS** VMs (vSphere Cluster Services agents named
   `vCLS-…`, created by vSphere itself, no disks). They are not workloads and do not exist in the cloud.
@@ -34,64 +34,91 @@ keep the reason in mind when a new customer's data doesn't fit the rule.
 ## 3. Compute sizing
 - Like-for-like: current vCPU and RAM, no right-sizing (that is a later modernization phase; the customer
   wants IaaS first).
-- Target family **X1** (flexible vCPU/RAM, 80 sizes in São Paulo, max 16 vCPU / 128 GiB). Pick the **cheapest
-  X1 with vCPU ≥ and RAM ≥** the VM.
-- VMs above X1 limits: the architect maps them by hand in `No_X1_Fit_Specs.xlsx` (one row per distinct
-  vCPU/RAM spec, no repeats). The build pre-fills the **cheapest C7n or M7n that fits**, which reproduced the
-  architect's own manual choices on past quotes (C7n for normal ratios, M7n when RAM is high, e.g. 8 vCPU / 256 GiB
-  → m7n.8xlarge.8 rather than a 64-vCPU C7n).
-- Every mapped VM gets an **observation** in Notes explaining the mapping. When vCPU or RAM is ≥ 2x the VM, the
-  note starts with "ATTENTION" so the customer reviews it — C7n/M7n have fixed vCPU:RAM ratios, so a 24 vCPU /
-  10 GiB VM ends up paying for 48 GiB.
+- The **base family is the user's choice** (asked every time, after `options.py` shows how each family of the region
+  fits the inventory). X1 was the default on the first quotes: flexible vCPU/RAM sizes (80 in São Paulo,
+  max 16 vCPU / 128 GiB), so it rarely oversizes. Fixed-ratio families (S7n 1:1/1:2/1:4, C7n 1:2/1:4, M7n 1:8) oversize
+  every VM whose ratio they lack.
+- Each VM gets the **cheapest flavor of the base family with vCPU ≥ and RAM ≥** the VM that is sold in every chosen
+  billing mode, ranked by the **first** chosen mode (RI first when RI was chosen: it is what the customer will pay).
+- VMs the base family can't hold well get an **action plan the user accepts** (`fit_plan.py`), never a silent
+  choice and no side spreadsheet (the old `No_X1_Fit_Specs.xlsx` was replaced at the architect's request: say which
+  VMs they are in the chat and propose options). Groups: ABOVE (no fit; balanced ≤ 4 GiB/vCPU vs memory-heavy) and
+  OVERSIZED (fits only 2x+). Plans: A cheapest per spec, B fewest families per group, C = B keeping oversized VMs in
+  the base family, X custom family per group. Plan A reproduced the architect's hand choices on past quotes (C-family
+  for normal ratios, M-family when RAM is high, e.g. 8 vCPU / 256 GiB → m7n.8xlarge.8 rather than a 64-vCPU C-flavor).
+- Alternatives come only from x86 general-purpose types (General Computing, General Computing-plus,
+  Memory-optimized, Large Memory). GPU, disk-intensive, ultra-high I/O and Kunpeng (Arm) are never like-for-like
+  targets for a VMware VM.
+- Every VM outside the base family, or 2x+ oversized, gets an **observation** in Notes. When vCPU or RAM is ≥ 2x the
+  VM, the note starts with "ATTENTION" so the customer reviews it.
 
 ## 4. Disks
 - Quote the **allocated** vDisk capacity (upper bound; thin-provisioned space actually used is lower).
-- Default type **General Purpose SSD V2 (capacity only)**. Its IOPS/throughput components are billed
-  separately and are left out because there is no data to size them.
-- General Purpose SSD and High I/O are kept in Price_List so B10 can switch the whole quote.
+- The disk type is asked; only types sold in the region are offered. Default **General Purpose SSD V2 (capacity
+  only)**. GPSSD2 / ESSD2 IOPS and throughput are billed separately and are left out because there is no data to
+  size them. Extreme SSD / Ultra-high I/O only when the customer has known IOPS needs (databases).
+- Every disk type sold in the region is kept in Price_List so the DiskType input can switch the whole quote.
 - Each disk is its own line in the VM sheets; the VM-level cells are merged across its disk lines.
 
 ## 5. Billing modes
-- Pay-per-use × 730 (per month), Monthly package (per month), **1-year RI** (No Upfront) per month and as a
-  12-month total. **No 3-year pricing** (removed at the architect's request).
-- **RI can't be combined with yearly disks**, so in RI modes disks are priced **pay-per-use**. (Yearly data
-  disks might be possible but need more analysis.)
-- One Summary table per billing mode, each repeating Compute / Disk / Windows license / Total. The architect
-  asked for this split explicitly; don't merge the modes back into one wide table.
+- Asked as a multiple choice: Pay-per-use (hourly × 730), Monthly package, Yearly package (÷ 12), 1-year RI and
+  3-year RI (No Upfront, the only RI payment option the calculator lists for these flavors). All shown **per month**;
+  the Summary comparison adds total per 12 months and the commitment total (months × monthly).
+- 3-year RI was dropped on the first quotes at the architect's request; it is now an option, not a default.
+- **RI can't be combined with yearly disks**, so in RI modes disks are priced **pay-per-use**. Monthly / yearly
+  packages use the disk's monthly / yearly package price.
+- One Summary table per billing mode (sites, powered-on total, powered-off, total in scope), each repeating
+  Compute / Disk / Windows license / Total. The architect asked for this split explicitly; the comparison table at
+  the top is an extra, not a replacement.
+- Prices: Linux image = BYOL price for every family (checked on the calculator data). Some families publish RI only
+  for the BYOL image, so both images are read and merged per flavor.
 
 ## 6. Windows license
 - Model taken from a customer license quote: **Windows Server 2025 Datacenter, 8-core pack, 1-year term**,
-  price per pack per month in BRL, given by the user (`--win-license-brl`). Packs = total Windows cores ÷ 8, rounded up.
+  price per pack per month in BRL (the reference quote: R$ 1,240.25). Packs = total Windows cores ÷ 8, rounded up.
 - Converted to USD with the Huawei calculator's USD→BRL rate (stored in `meta.json`).
 - The license is split between sites by Windows cores so the site rows add up to the pack total.
 - It appears only as a column in the Summary cost tables (not as its own table, and not in the per-VM Total).
 - Caveat to tell the user: Microsoft usually requires at least 8 cores per VM, which raises the pack count
-  when many VMs are small. Always confirm which license quote the price comes from.
+  when many VMs are small. The reference price is a placeholder unless the user confirms it for the new customer.
 - If a customer has SQL Server, that is a separate per-core license (not visible in RVTools); ask.
 
 ## 7. Workbook layout
-- `Summary`: assumptions (B10 default disk type, B11 billing-mode drop-down, B12 include-powered-off switch),
-  totals by site, cost tables per billing mode, VMs by OS family, legend.
-- `VMs_ON` / `VMs_OFF`: identical columns A–Z (Z = hidden helper with the site on every disk line so SUMIFS can
-  total disk costs; C = hidden VM UUID for traceability).
-- `Price_List`: X1 flavors, mapped flavors at the end, EVS disk types, OS licenses, a reference list of the
-  vCPU/RAM sizes in scope. Blue = list price, black = formula, yellow = to fill in.
+- Look: white background, Huawei red (C7000B) title band and section rules, dark headers, light banding per VM,
+  gridlines off on Summary and Price_List. Inputs are yellow with blue text; list prices blue; formulas black.
+  Red fill on a flavor = outside the base family; red Notes = ATTENTION; red OS flag = EOL.
+- `Summary`: title, KPI cards (VMs, vCPU, RAM, disk, total per month in the selected mode), inputs as **named
+  cells** (DiskType, BillingMode, IncludeOff with drop-downs), assumptions, cost comparison by billing mode + bar
+  chart, inventory by site, one cost table per billing mode, VMs outside the base family (accepted plan), VMs by OS
+  family, how to read.
+- `VMs_ON` / `VMs_OFF`: a group header row (VM / Huawei compute / Disks / Total) over the column headers. Columns:
+  VM data, Target Flavor + flavor size, compute per chosen mode, disk lines with type and cost per chosen mode,
+  Total (selected mode), Notes; hidden VM UUID and site helper (for SUMIFS on disk lines).
+- `Price_List`: base-family flavors (mapped flavors at the end, red fill) with every billing mode, EVS disk types of
+  the region, Windows license, and the VM sizes in scope with the flavor each one got.
+- Hidden `_config` sheet: the answers the workbook was built with (read by verify_quote.py).
 - Prices in the VM sheets are INDEX/MATCH formulas on Price_List (the architect also does PROCV/VLOOKUP by hand),
   so editing a flavor or a price reprices everything.
 
 ## 8. Huawei calculator data source
 - The public calculator (huaweicloud.com/intl/en-us/pricing/calculator.html) is a JavaScript app; WebFetch
   can't read it. `fetch_prices.py` calls the JSON endpoints the page itself uses:
-  - `portal-intl.huaweicloud.com/api/calculator/rest/cbc/portalcalculatornodeservice/v4/api/productInfo?urlPath=ecs|evs&tag=general.online.portal&region=sa-brazil-1&tab=calc&sign=common`
+  - `portal-intl.huaweicloud.com/api/calculator/rest/cbc/portalcalculatornodeservice/v4/api/productInfo?urlPath=ecs|evs&tag=general.online.portal&region=<region id>&tab=calc&sign=common`
   - `portal-intl.huaweicloud.com/api/cbc/global/rest/cbc/csbpaymentservice/v1/exchange-rate?currency=BRL`
 - LA-São Paulo1 = `sa-brazil-1`. Amounts are USD. RI records carry `RITime` (`nodeData.1_3` = 1 year),
   `perPrice` = monthly, `perEffectivePrice` = hourly.
-- Linux image price = BYOL price for these families; Windows OS cost is handled by the separate license.
+- Linux image price = BYOL price; Windows OS cost is handled by the separate license.
+- RI records carry `RITime` `nodeData.1_3` (1 year) / `nodeData.3_3` (3 years); `perPrice` = monthly. Region ids and
+  console names are in `REGIONS` (rvtools_common.py); `fetch_prices.py` stops if the calculator returns another region.
 
 ## 9. Things that went wrong before (avoid repeating)
-- The quotation xlsx was often **open in Excel** on the user's machine → "Permission denied" on save. Build to a
-  temp path first, then copy, and ask the user to close the file if the copy fails.
+- The quotation xlsx was often **open in Excel** on the user's machine → "Permission denied" on save. The build
+  writes to a temp path first, then copies, and asks the user to close the file if the copy fails.
 - The session scratchpad was wiped overnight (venvs and scripts gone). Keep anything reusable in the skill or the
   customer folder, not only in scratch space.
 - There was no LibreOffice, so formulas could not be recalculated locally. Excel calculates on open
-  (`fullCalcOnLoad`), and `verify_quote.py` computes the expected totals independently — report those.
+  (`fullCalcOnLoad`), and `verify_quote.py` computes the expected totals independently — report those. (On WSL,
+  Excel on Windows can be driven through PowerShell COM to recalculate and export a PDF preview; verify's totals
+  matched Excel's to the cent when this was checked.)
+- A side spreadsheet for "VMs above X1" was easy to miss and the architect preferred deciding in the conversation:
+  hence the action plan in chat (§3).

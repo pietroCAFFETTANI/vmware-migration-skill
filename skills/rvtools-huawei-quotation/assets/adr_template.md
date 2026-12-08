@@ -1,8 +1,8 @@
-# ADR-001: Quotation approach for migrating {CUSTOMER}'s VMware VMs ({SITES}) to Huawei Cloud
+# ADR-001: {CUSTOMER} - {PROJECT}: quotation approach for migrating the VMware VMs ({SITES}) to Huawei Cloud
 
 - **Status:** Proposed
 - **Date:** {DATE}
-- **Target:** Huawei Cloud, region {REGION_NAME}
+- **Target:** Huawei Cloud, region {REGION_NAME} ({REGION_ID})
 - **Inputs:** {RVTOOLS_FILES} ({ENV_SUMMARY: RVTools version, vCenter version, clusters / hosts / cores if known})
 
 ## 1. Context
@@ -35,24 +35,24 @@ The OS comes from `OS according to the VMware Tools`; when that is empty ({TOOLS
 
 ## 2. Decision
 
-1. **Scope:** quote the **powered-on VMs ({N_ON})**. The **powered-off VMs ({N_OFF})** are priced on a separate sheet (`VMs_OFF`) and only enter the totals when the customer asks for them (Summary switch B12 = {INCLUDE_OFF}).
+1. **Scope:** quote the **powered-on VMs ({N_ON})**. The **powered-off VMs ({N_OFF})** are priced on a separate sheet (`VMs_OFF`) and only enter the totals when the customer asks for them (Summary input IncludeOff = {INCLUDE_OFF}).
 2. **Sizing (like-for-like):**
-   - **Compute:** each VM keeps its current vCPU and RAM, mapped to the cheapest Huawei **X1** flavor with at least that vCPU and RAM.
-   - **VMs above X1 limits** ({X1_MAX}): {N_NO_FIT_VMS} VMs, {N_NO_FIT_SPECS} distinct specs, listed in `No_X1_Fit_Specs.xlsx` and mapped to {MAPPING_SUMMARY: e.g. "the cheapest C7n/M7n that fits: c7n.6xlarge.2 (6 VMs), …"}. Each one has an observation explaining any oversizing; {N_ATTENTION} are flagged ATTENTION (2x or more above the VM).
-   - **Disks:** total vDisk capacity on EVS **{DISK_TYPE}**, capacity price only. Provisioned IOPS and throughput aren't quoted because RVTools has no IOPS or throughput data.
+   - **Compute:** each VM keeps its current vCPU and RAM, mapped to the cheapest flavor of the base family **{FAMILY}** ({FAMILY_TYPE}, chosen by {CUSTOMER_OR_ARCHITECT}) with at least that vCPU and RAM, ranked by {RANK_MODE} price. {WHY_FAMILY: e.g. "X1 has flexible sizes, so it fits N of M VMs without 2x oversizing"}.
+   - **VMs the base family can't hold** (largest {FAMILY}: {FAMILY_MAX}): {N_MAPPED_VMS} VMs, {N_MAPPED_SPECS} distinct specs, mapped per the accepted action plan **{PLAN_LABEL}** ({PLAN_SUMMARY: e.g. "balanced specs → C6s, memory-heavy → M7n"}; alternatives considered: {OTHER_PLANS_WITH_COST}). Each one has an observation in Notes; {N_ATTENTION} VMs are flagged ATTENTION (2x or more above the VM).
+   - **Disks:** total vDisk capacity on EVS **{DISK_TYPE}**, capacity price only. {DISK_NOTE: for SSD V2 types, "Provisioned IOPS and throughput aren't quoted because RVTools has no IOPS or throughput data."}
 3. **OS:** each VM carries its OS into the quote. EOL: {EOL_SUMMARY}. Licensed: {LICENSED_SUMMARY}.
 4. **Windows license:** Windows Server 2025 Datacenter, 8-core pack, 1-year term, at {LICENSE_PRICE_TEXT} ({LICENSE_SOURCE}), converted at {FX_RATE} BRL per USD (Huawei calculator rate, effective {FX_DATE}). Packs = total Windows cores ÷ 8, rounded up: {WIN_CORES_ON} cores → {WIN_PACKS_ON} packs (powered-on).
 5. **Quotation spreadsheet** (`{WORKBOOK}`):
-   - **`VMs_ON` / `VMs_OFF`:** one line per disk of each VM, with Site, VM, Environment, OS, vCPU, RAM, disks, target flavor, compute and disk prices, a Total per VM, and Notes.
-   - **`Price_List`:** Huawei list prices for the X1 flavors, the mapped flavors, the EVS disk types and the Windows license.
-   - **`Summary`:** assumptions (default disk type B10, billing-mode drop-down B11, include-powered-off switch B12), totals by site, one cost table per billing mode (compute, disk, Windows license, total; powered-on, powered-off and total in scope), VMs by OS family.
-6. **Pricing modes:** pay-per-use × 730 and monthly package (per month); 1-year RI (No Upfront), per month and as a 12-month total. With RI, disks are priced **pay-per-use**, because RI can't be combined with yearly disks. No 3-year pricing. Huawei {REGION_NAME} list prices in USD, retrieved {PRICE_DATE}.
+   - **`VMs_ON` / `VMs_OFF`:** one line per disk of each VM, with Site, VM, Environment, OS, vCPU, RAM, disks, target flavor, compute and disk prices per billing mode, a Total per VM, and Notes.
+   - **`Price_List`:** Huawei list prices for the {FAMILY} flavors, the mapped flavors, the EVS disk types of the region and the Windows license.
+   - **`Summary`:** KPI cards, inputs (DiskType, BillingMode, IncludeOff), assumptions, cost comparison by billing mode, totals by site, one cost table per billing mode (compute, disk, Windows license, total; powered-on, powered-off and total in scope), VMs outside the base family, VMs by OS family.
+6. **Pricing modes:** {MODES} — all per month, with 12-month and commitment totals in the Summary. With RI, disks are priced **pay-per-use**, because RI can't be combined with yearly disks. Huawei {REGION_NAME} list prices in USD, retrieved {PRICE_DATE}.
 
-### 2.1 Indicative totals (powered-on, USD, from verify_quote.py)
+### 2.1 Indicative totals (powered-on, USD per month, from verify_quote.py)
 
-| Billing mode | Compute | Disk | Windows license | Total |
-|---|---|---|---|---|
-{ROWS: Pay-per-use x730 /month, Monthly package /month, 1-year RI /month, 1-year RI 12-month; add a powered-off line if relevant}
+| Billing mode | Compute | Disk | Windows license | Total / month | Total / 12 months |
+|---|---|---|---|---|---|
+{ROWS: one per chosen billing mode; add the 3-year commitment total for 3-year RI; add a powered-off line if relevant}
 
 ## 3. Consequences
 
@@ -69,4 +69,4 @@ The OS comes from `OS according to the VMware Tools`; when that is empty ({TOOLS
 - Network, security, backup, DR and managed-service redesign.
 - Migration effort and tooling cost.
 - Performance-based right-sizing.
-- {OTHER: excluded templates / vCLS VMs; powered-off VMs if B12 = No; OS upgrades for EOL systems}
+- {OTHER: excluded templates / vCLS VMs; powered-off VMs if IncludeOff = No; OS upgrades for EOL systems}

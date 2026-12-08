@@ -120,35 +120,138 @@ def load_inventory(sources):
     return vms, excluded
 
 
-def parse_flavors(ecs, keep):
-    """Linux-image ECS flavors from the calculator productInfo JSON: vcpu, ram, hour, monthly, 1y_month, 1y_hour."""
+# ---------------------------------------------------------------- catalogs (Huawei price calculator)
+REGIONS = {   # calculator region id -> console name. The calculator also accepts other ids; fetch_prices.py checks them.
+    'sa-brazil-1': 'LA-Sao Paulo1', 'la-south-2': 'LA-Santiago', 'la-north-2': 'LA-Mexico City2',
+    'na-mexico-1': 'LA-Mexico City1', 'sa-peru-1': 'LA-Lima1', 'sa-argentina-1': 'LA-Buenos Aires1',
+    'ap-southeast-1': 'AP-Hong Kong', 'ap-southeast-3': 'AP-Singapore', 'af-south-1': 'AF-Johannesburg',
+    'me-east-1': 'ME-Riyadh', 'eu-west-101': 'EU-Dublin', 'tr-west-1': 'TR-Istanbul'}
+
+# EVS disk types: display name -> (calculator code, note). Only "capacity" codes are quoted (see decisions.md §4).
+DISK_TYPES = {
+    'General Purpose SSD V2': ('GPSSD2.storage', 'Capacity only; provisioned IOPS/throughput billed separately, not quoted (no data).'),
+    'General Purpose SSD': ('GPSSD', 'Capacity; IOPS included, scale with size.'),
+    'High I/O': ('SAS', 'Capacity; legacy tier, lower performance.'),
+    'Ultra-high I/O': ('SSD', 'Capacity; IOPS included, scale with size.'),
+    'Extreme SSD': ('ESSD', 'Capacity; IOPS included, scale with size.'),
+    'Extreme SSD V2': ('ESSD2.storage', 'Capacity only; provisioned IOPS billed separately, not quoted (no data).'),
+}
+DEFAULT_DISK = 'General Purpose SSD V2'
+
+# Billing modes. Every mode is shown per month; `term` = commitment in months (0 = none).
+# Disk basis: which EVS price the disks use in that mode. RI can't be combined with yearly disks -> pay-per-use disks.
+MODES = {
+    'payg':    dict(label='Pay-per-use', short='Pay-per-use', term=0, disk='payg'),
+    'monthly': dict(label='Monthly package', short='Monthly', term=1, disk='monthly'),
+    'yearly':  dict(label='Yearly package', short='Yearly', term=12, disk='yearly'),
+    'ri1':     dict(label='1-year RI (No Upfront)', short='RI 1-year', term=12, disk='payg'),
+    'ri3':     dict(label='3-year RI (No Upfront)', short='RI 3-year', term=36, disk='payg'),
+}
+MODE_ORDER = list(MODES)
+
+# Instance types considered when looking for an alternative flavor (x86, general workloads). GPU, disk-intensive,
+# ultra-high I/O and Kunpeng (Arm) are left out on purpose: they are never a like-for-like target for a VMware VM.
+ALT_TYPES = ('General Computing-plus', 'General Computing', 'Memory-optimized', 'Large Memory')
+
+
+def parse_catalog(ecs):
+    """All x86/Kunpeng ECS flavors of the region, one dict per flavor code:
+    series, type, vcpu, ram, payg (USD/h), monthly, yearly, ri1, ri3 (USD/month, No Upfront).
+    Linux image = BYOL price for every family (checked on the calculator data); RI records may exist only for BYOL,
+    so both images are read and merged per flavor code."""
     out = {}
     for p in ecs['product']['ec2_vm']:
-        if p.get('imageSpec') != 'linux' or not p.get('spec') or not keep(p):
+        spec, series, ptype = p.get('spec'), p.get('series'), p.get('performType')
+        if not spec or not series or not isinstance(ptype, str) or p.get('imageSpec') not in ('linux', 'byol'):
             continue
-        e = out.setdefault(p['spec'], {'series': p.get('series')})
-        e['vcpu'] = int(re.match(r'(\d+)', p['cpu']).group(1))
-        if 'productSpecSysDesc' in p:
-            e['ram'] = float(re.search(r'Memory:(\d+)MB', p['productSpecSysDesc']).group(1)) / 1024
+        e = out.setdefault(spec, {'series': series, 'type': ptype})
+        m = re.match(r'(\d+)', p.get('cpu') or '')
+        if m: e['vcpu'] = int(m.group(1))
+        m = re.search(r'Memory:(\d+)MB', p.get('productSpecSysDesc') or '')
+        if m: e['ram'] = float(m.group(1)) / 1024
         if 'RITime' in p:
-            if p['RITime'] == 'nodeData.1_3':   # 1-year RI, No Upfront
+            key = {'nodeData.1_3': 'ri1', 'nodeData.3_3': 'ri3'}.get(p['RITime'])
+            if key and (p.get('paymentType') or 'nodeData.NO_UPFRONT') == 'nodeData.NO_UPFRONT':
                 for pl in p['planList']:
-                    if pl.get('originType') == 'perPrice': e['1y_month'] = pl['amount']
-                    if pl.get('originType') == 'perEffectivePrice': e['1y_hour'] = pl['amount']
+                    if pl.get('originType') == 'perPrice' and pl.get('amount'):
+                        e.setdefault(key, pl['amount'])
         else:
             for pl in p['planList']:
-                if pl['billingMode'] == 'ONDEMAND': e['hour'] = pl['amount']
-                if pl['billingMode'] == 'MONTHLY': e['monthly'] = pl['amount']
-    return {k: v for k, v in out.items() if 'ram' in v and 'hour' in v}
+                k = {'ONDEMAND': 'payg', 'MONTHLY': 'monthly', 'YEARLY': 'yearly'}.get(pl['billingMode'])
+                if k and pl.get('amount'):
+                    e.setdefault(k, pl['amount'])
+    return {k: v for k, v in out.items() if 'ram' in v and 'vcpu' in v and v.get('payg')}
+
+
+def monthly_price(e, mode):
+    """USD per month of a flavor in a billing mode, or None when the region doesn't sell it that way."""
+    if mode == 'payg': return e.get('payg') and e['payg'] * 730
+    if mode == 'yearly': return e.get('yearly') and e['yearly'] / 12
+    return e.get(mode)
+
+
+def family(catalog, series):
+    s = series.lower()
+    return {k: v for k, v in catalog.items() if v['series'].lower() == s}
+
+
+def rank_mode(modes):
+    return modes[0]
+
+
+def cheapest_fit(flavors, vcpu, ram, modes=('payg',)):
+    """Cheapest flavor with vCPU >= and RAM >= the VM that has a price in every selected mode.
+    Ranked by the first selected mode (ties: fewer vCPU, less RAM, name)."""
+    fits = []
+    for k, e in flavors.items():
+        if e['vcpu'] >= vcpu and e['ram'] + 1e-6 >= ram and all(monthly_price(e, m) for m in modes):
+            fits.append((monthly_price(e, modes[0]), e['vcpu'], e['ram'], k))
+    return min(fits)[3] if fits else None
+
+
+def oversize(e, vcpu, ram):
+    """Largest of flavor/VM ratios for vCPU and RAM (1.0 = exact)."""
+    return max(e['vcpu'] / vcpu if vcpu else 1.0, e['ram'] / ram if ram else 1.0)
+
+
+def spec_key(vcpu, ram):
+    return f'{vcpu}x{ram:g}'
+
+
+def parse_maps(items):
+    """--map "24x48=c7n.6xlarge.2" -> {(24, 48.0): 'c7n.6xlarge.2'}"""
+    out = {}
+    for it in items or []:
+        try:
+            spec, fl = it.split('=', 1)
+            v, r = spec.lower().split('x', 1)
+            out[(int(v), float(r))] = fl.strip()
+        except ValueError:
+            raise SystemExit(f'--map {it!r}: expected VCPUxRAM=flavor, e.g. 24x48=c7n.6xlarge.2')
+    return out
 
 
 def load_prices(prices_dir):
     ecs = json.load(open(f'{prices_dir}/ecs_prices.json'))
     evs = json.load(open(f'{prices_dir}/evs_prices.json'))
     meta = json.load(open(f'{prices_dir}/meta.json'))
+    meta.setdefault('region_name', REGIONS.get(meta['region'], meta['region']))
     return ecs, evs, meta
 
 
-def cheapest_fit(flavors, vcpu, ram):
-    fits = [(e['hour'], e['vcpu'], e['ram'], k) for k, e in flavors.items() if e['vcpu'] >= vcpu and e['ram'] + 1e-6 >= ram]
-    return min(fits)[3] if fits else None
+def disk_prices(evs):
+    """{display name: {'payg': USD/GB-h, 'monthly': USD/GB-month, 'yearly': USD/GB-year}} for disk types sold in the region."""
+    raw = {p['resourceSpecCode']: {pl['billingMode']: pl.get('amount') for pl in p['planList']} for p in evs['product']['ebs_volume']}
+    out = {}
+    for name, (code, _) in DISK_TYPES.items():
+        pr = raw.get(code)
+        if pr and pr.get('ONDEMAND'):
+            out[name] = {'code': code, 'payg': pr.get('ONDEMAND'), 'monthly': pr.get('MONTHLY'), 'yearly': pr.get('YEARLY')}
+    return out
+
+
+def disk_month_price(d, basis):
+    """USD per GB-month of a disk type for a disk basis (payg / monthly / yearly)."""
+    if basis == 'payg': return d['payg'] * 730
+    if basis == 'yearly': return d.get('yearly') and d['yearly'] / 12
+    return d.get('monthly')

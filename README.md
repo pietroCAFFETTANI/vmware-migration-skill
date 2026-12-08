@@ -13,40 +13,44 @@ minutes instead of days.
 
 ## What it does
 
-1. **Reads the RVTools file(s)**: tabs `vCPU`, `vMemory` and `vDisk`, joined on `VM UUID`, plus `vInfo` for site
+1. **Asks first.** Customer and project name, region, billing modes (multiple choice), instance type
+   (General Computing, General Computing-plus, General computing-basic, Memory-optimized…), base flavor family
+   (X1, S7n, C7n, aC8…), disk type, powered-off VMs and Windows license. Each family option comes with numbers
+   from the inventory: how many VMs fit, how many would be oversized 2x or more, and the monthly compute cost.
+2. **Reads the RVTools file(s)**: tabs `vCPU`, `vMemory` and `vDisk`, joined on `VM UUID`, plus `vInfo` for site
    and network names. Several files (one per vCenter or site) can go into one quote.
-2. **Fetches today's Huawei list prices** (USD) for the region, LA-São Paulo1 by default: ECS flavors, EVS disks
-   and the USD→BRL exchange rate. It uses the same data the calculator page loads.
-3. **Sizes every VM like-for-like**: same vCPU, RAM and disk.
-   - **Compute:** the **cheapest X1 flavor** with at least the VM's vCPU and RAM.
-   - **VMs above X1's limits** (16 vCPU / 128 GiB): listed once per distinct spec in `No_X1_Fit_Specs.xlsx`,
-     pre-filled with the **cheapest C7n/M7n that fits**. You can edit the choice and rebuild.
-   - **Observations:** every mapped VM gets a note explaining the mapping. Notes are flagged **ATTENTION** when
-     the flavor is 2x or more what the VM has.
-   - **Disks:** allocated capacity on **General Purpose SSD V2**, capacity price only. SSD and High I/O are
-     available too.
-4. **Prices three billing modes**:
-   - **Pay-per-use × 730 h:** USD per month.
-   - **Monthly package:** USD per month.
-   - **1-year RI (No Upfront):** per month and as a 12-month total. With RI, disks are priced pay-per-use,
-     because RI can't be combined with yearly disks.
-5. **Windows license**: Windows Server Datacenter 8-core packs (total Windows cores ÷ 8, rounded up), at a price
+3. **Fetches today's Huawei list prices** (USD) for the chosen region: every ECS family in every billing mode
+   (pay-per-use, monthly, yearly, 1-year and 3-year RI), EVS disks and the USD→BRL exchange rate. It uses the same
+   public data the calculator page loads; no credentials needed.
+4. **Sizes every VM like-for-like**: same vCPU, RAM and disk.
+   - **Compute:** the cheapest flavor of the **base family** with at least the VM's vCPU and RAM, ranked by the
+     first billing mode chosen.
+   - **VMs the base family can't hold well** (too big, or only with a flavor 2x+ the VM): Claude **names them in
+     the chat and proposes an action plan** to accept: **A** cheapest flavor per spec, **B** fewest families per
+     group (balanced / memory-heavy / oversized), **C** like B keeping oversized VMs in the base family, or **X** a
+     family you choose per group. Nothing is built until a plan is accepted.
+   - **Observations:** every VM outside the base family or 2x+ oversized gets a note; **ATTENTION** when the
+     flavor is 2x or more what the VM has.
+   - **Disks:** allocated capacity, capacity price only, on the disk type chosen (General Purpose SSD V2 by
+     default; only the types sold in the region are offered).
+5. **Prices the billing modes chosen**, all per month, plus 12-month and commitment totals. With RI, disks are
+   priced pay-per-use, because RI can't be combined with yearly disks.
+6. **Windows license**: Windows Server Datacenter 8-core packs (total Windows cores ÷ 8, rounded up), at a price
    you provide in BRL, converted to USD.
-6. **Powered-off VMs** are priced on their **own sheet**. A **Yes/No switch** decides whether they count in the
-   totals, because that's a customer decision.
-7. **Excludes** templates and vCLS agent VMs. vCLS VMs belong to vSphere itself and aren't workloads.
-8. **Verifies** the workbook independently against the RVTools data and the price snapshot: every VM, disk line,
+7. **Powered-off VMs** are priced on their **own sheet**; a Yes/No input decides whether they count in the totals.
+8. **Excludes** templates and vCLS agent VMs. vCLS VMs belong to vSphere itself and aren't workloads.
+9. **Verifies** the workbook independently against the RVTools data and the price snapshot: every VM, disk line,
    flavor, price and formula. It also prints the totals Excel will show.
-9. **Writes the ADR** from a template.
+10. **Writes the ADR** from a template.
 
 ## What you get
 
 | File | Content |
 |---|---|
-| `<Customer>_VMware_Quotation.xlsx` | **Summary:** assumptions with three controls (default disk type, billing-mode drop-down, include-powered-off switch), totals by site, one cost table per billing mode (compute · disk · Windows license · total; powered-on / powered-off / total in scope), VMs by OS family. **VMs_ON / VMs_OFF:** one line per disk, with VM, environment, OS (EOL / licensed flags), vCPU, RAM, target flavor, prices, a total per VM and notes. **Price_List:** Huawei list prices; every price in the VM sheets is a formula on this tab. |
-| `No_X1_Fit_Specs.xlsx` | Distinct vCPU/RAM specs above X1 limits, with the flavor used (editable) |
+| `<Customer>_<Project>_VMware_Quotation.xlsx` | **Summary:** KPI cards, inputs (disk type, billing mode, include powered-off) as named drop-down cells, assumptions, cost comparison by billing mode with chart, inventory by site, one cost table per billing mode (compute · disk · Windows license · total; powered-on / powered-off / total in scope), VMs outside the base family, VMs by OS family. **VMs_ON / VMs_OFF:** one line per disk, grouped headers, VM, environment, OS (EOL / licensed flags), vCPU, RAM, target flavor, prices per billing mode, a total per VM and notes. **Price_List:** Huawei list prices; every price in the VM sheets is a formula on this tab. Styled in white with Huawei-red details. |
+| `fit_plan.json` | The action plans proposed for VMs outside the base family (the build reads the accepted one) |
 | `quote_facts.json` | Numbers used to write the ADR |
-| `ADR-001-cloud-migration-quotation-strategy.md` | Context, decisions, indicative totals, risks, out of scope |
+| `ADR-001-<Customer>-<Project>-cloud-migration-quotation.md` | Context, decisions, indicative totals, risks, out of scope |
 
 ---
 
@@ -83,35 +87,42 @@ In Claude Code, describe the task. The skill triggers on its own:
 
 > We have two RVTools, one per datacenter (`dc1.xlsx`, `dc2.xlsx`). Do the same migration quote, sites DC1 and DC2.
 
-You can also call it by name with `/rvtools-huawei-quotation`. Claude asks only the customer-specific questions
-(powered-off VMs, Windows license price, site names), builds the files, verifies them, flags the oversized VMs and
-writes the ADR.
+You can also call it by name with `/rvtools-huawei-quotation`. Claude asks the questions above, shows the action
+plan for the VMs the base family can't hold, builds the files once you accept it, verifies them and writes the ADR.
 
 ### Running the scripts directly
 ```bash
 SK=skills/rvtools-huawei-quotation/scripts
 eval "$(bash $SK/ensure_openpyxl.sh)"
-python3 $SK/fetch_prices.py out/prices                       # --region sa-brazil-1 (default)
+python3 $SK/inventory.py --rvtools "dc1.xlsx::DC1" --rvtools "dc2.xlsx::DC2"
+python3 $SK/fetch_prices.py out/prices --region sa-brazil-1
+python3 $SK/options.py --prices-dir out/prices --rvtools "dc1.xlsx::DC1" --rvtools "dc2.xlsx::DC2" --modes ri1,payg
+python3 $SK/fit_plan.py --prices-dir out/prices --rvtools "dc1.xlsx::DC1" --rvtools "dc2.xlsx::DC2" \
+    --family X1 --modes ri1,payg --json out/fit_plan.json      # add --group-family balanced=C7n for a custom plan
 python3 $SK/build_quote.py --rvtools "dc1.xlsx::DC1" --rvtools "dc2.xlsx::DC2" \
-    --customer "Acme" --out-dir out --prices-dir out/prices \
+    --customer "Acme" --project "DC Exit" --out-dir out --prices-dir out/prices \
+    --family X1 --modes ri1,payg --disk-type "General Purpose SSD V2" \
+    --plan-json out/fit_plan.json --plan-key A \
     --win-license-brl <BRL per 8-core pack per month> --include-off No
-python3 $SK/verify_quote.py --workbook out/Acme_VMware_Quotation.xlsx \
+python3 $SK/verify_quote.py --workbook out/Acme_DC_Exit_VMware_Quotation.xlsx \
     --rvtools "dc1.xlsx::DC1" --rvtools "dc2.xlsx::DC2" --prices-dir out/prices
 ```
-To change the flavor of VMs above X1's limits, edit column E of `out/No_X1_Fit_Specs.xlsx` (a code such as
-`c7n.6xlarge.2`, or `m7n 32 vCPU 256 GB`) and run `build_quote.py` again. Your edits are kept, and a blank cell
-leaves that spec unpriced on purpose.
+Billing mode keys: `payg`, `monthly`, `yearly`, `ri1`, `ri3`. `--map "24x48=c7n.6xlarge.2"` overrides one VM spec on
+top of the accepted plan.
 
 ## How it's organized
 ```
 skills/rvtools-huawei-quotation/
-├── SKILL.md                  # workflow Claude follows
+├── SKILL.md                  # workflow Claude follows (questions, plan, build, verify, ADR)
 ├── references/decisions.md   # why each rule exists (read by Claude when data doesn't fit a rule)
 ├── assets/adr_template.md    # ADR skeleton
 └── scripts/
-    ├── rvtools_common.py     # RVTools reader (stdlib only), OS/EOL/environment tagging, price parsing
-    ├── fetch_prices.py       # Huawei calculator price + exchange-rate snapshot
-    ├── build_quote.py        # builds the workbook, mapping file and quote_facts.json
+    ├── rvtools_common.py     # RVTools reader (stdlib only), tagging, regions, disks, billing modes, price parsing
+    ├── inventory.py          # first look at the RVTools files
+    ├── fetch_prices.py       # Huawei calculator price + exchange-rate snapshot for a region
+    ├── options.py            # instance types, families and disks of the region measured against the inventory
+    ├── fit_plan.py           # action plans for VMs the base family can't hold
+    ├── build_quote.py        # builds the workbook and quote_facts.json
     ├── verify_quote.py       # independent check + expected totals
     └── ensure_openpyxl.sh    # makes openpyxl importable
 ```

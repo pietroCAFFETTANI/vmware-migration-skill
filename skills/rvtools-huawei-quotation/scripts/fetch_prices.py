@@ -5,7 +5,10 @@ Usage: python fetch_prices.py <out_dir> [--region sa-brazil-1] [--currency BRL]
 These are the same JSON feeds the page https://www.huaweicloud.com/intl/en-us/pricing/calculator.html loads
 in the browser (#/ecs and #/evs). Amounts are USD list prices.
 """
-import argparse, datetime, json, os, urllib.request
+import argparse, datetime, json, os, sys, urllib.request
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from rvtools_common import REGIONS
 
 BASE = 'https://portal-intl.huaweicloud.com'
 HDR = {'User-Agent': 'Mozilla/5.0', 'Referer': 'https://www.huaweicloud.com/intl/en-us/pricing/calculator.html'}
@@ -19,7 +22,7 @@ def get(url):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('out_dir')
-    ap.add_argument('--region', default='sa-brazil-1', help='calculator region id (LA-Sao Paulo1 = sa-brazil-1)')
+    ap.add_argument('--region', default='sa-brazil-1', help='calculator region id: ' + ', '.join(f'{k} = {v}' for k, v in REGIONS.items()))
     ap.add_argument('--currency', default='BRL', help='currency for the exchange rate (base is USD)')
     a = ap.parse_args()
     os.makedirs(a.out_dir, exist_ok=True)
@@ -32,7 +35,7 @@ def main():
         print(f'{svc}: {sum(len(v) for v in d["product"].values())} price records')
     fx = get(f'{BASE}/api/cbc/global/rest/cbc/csbpaymentservice/v1/exchange-rate?page_no=1&page_size=5&currency={a.currency}')
     cur = next((x for x in fx.get('data') or [] if not x.get('expireTime')), (fx.get('data') or [None])[0])
-    meta = {'region': a.region, 'retrieved': datetime.date.today().isoformat(),
+    meta = {'region': a.region, 'region_name': REGIONS.get(a.region, a.region), 'retrieved': datetime.date.today().isoformat(),
             'fx_currency': a.currency, 'fx_rate': cur and cur['rate'], 'fx_effective': cur and cur['effectiveTime'][:10]}
     json.dump(meta, open(os.path.join(a.out_dir, 'meta.json'), 'w'), indent=1)
     print(json.dumps(meta))
